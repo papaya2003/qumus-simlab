@@ -97,19 +97,30 @@ class Flow:
 
 
 FLOWS: dict[str, type[Flow]] = {}
+#: single-molecule flows (flows/library/molecules.py): run by the job service like any flow,
+#: but offered as module molecule commands, not as whole jobs, so kept out of FLOWS (the
+#: testbench report and plan checks cover whole flows)
+MOLECULE_FLOWS: dict[str, type[Flow]] = {}
 
 
 def register_flow(cls: type[Flow]) -> type[Flow]:
-    if cls.name in FLOWS:
+    if cls.name in FLOWS or cls.name in MOLECULE_FLOWS:
         raise ValueError(f"duplicate flow {cls.name}")
     FLOWS[cls.name] = cls
+    return cls
+
+
+def register_molecule_flow(cls: type[Flow]) -> type[Flow]:
+    if cls.name in FLOWS or cls.name in MOLECULE_FLOWS:
+        raise ValueError(f"duplicate flow {cls.name}")
+    MOLECULE_FLOWS[cls.name] = cls
     return cls
 
 
 def get_flow(name: str) -> Flow:
     import qumus_simlab.flows.library  # noqa: F401 - registers built-in flows
 
-    try:
-        return FLOWS[name]()
-    except KeyError:
-        raise KeyError(f"unknown flow {name!r}; known: {sorted(FLOWS)}") from None
+    cls = FLOWS.get(name) or MOLECULE_FLOWS.get(name)
+    if cls is None:
+        raise KeyError(f"unknown flow {name!r}; known: {sorted(FLOWS)}")
+    return cls()

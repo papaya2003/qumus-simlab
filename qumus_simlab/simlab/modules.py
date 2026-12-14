@@ -43,7 +43,13 @@ from qumus_simlab.devices.base import (
     TapeMechanism,
 )
 from qumus_simlab.flows.bench import arm_base, positions, regions
-from qumus_simlab.simlab.service import Action, CommandContext, ContractService, UnknownOutcome
+from qumus_simlab.simlab.service import (
+    Action,
+    CommandContext,
+    ContractService,
+    Stopped,
+    UnknownOutcome,
+)
 
 PORTS = {"exfoliation": 8781, "stacking": 8782, "reactor": 8783}
 
@@ -89,6 +95,7 @@ JOG_CAP_MM = {"arm": 0.5, "stage": 0.5, "manipulator": 0.1}
 SWITCH_AUTO_OFF_MAX_S = 10.0
 HEAT_TIMEOUT_MAX_S = 3600.0
 ACTIVE = ("queued", "running")
+MOLECULE_POLL_S = 0.05
 
 
 def _kind(dev: Any) -> str:
@@ -137,6 +144,8 @@ class SimModule:
         self.arm_id = MODULE_ARM[module]
         self.motion_delay_s = motion_delay_s
         self.flows = tuple(f for f, m in FLOW_MODULE.items() if m == module)
+        #: single v1 molecules this module offers (flows/library/molecules.py): action -> flow
+        self.molecules = _molecule_flows(module)
         self._timers: dict[str, threading.Timer] = {}
         #: device -> the off() its pending auto-off timer will call
         self._timer_offs: dict[str, Callable[[], None]] = {}
@@ -201,8 +210,9 @@ class SimModule:
         return {d: self.read_device(d) for d in self.device_ids}
 
     def active_jobs(self) -> list[str]:
+        mine = set(self.flows) | set(self.molecules.values())
         return [r["id"] for r in self.store.run_statuses()
-                if r["flow"] in self.flows and r["status"] in ACTIVE]
+                if r["flow"] in mine and r["status"] in ACTIVE]
 
     def on_stop(self) -> bool:
         """Pause this module's jobs at their next safe point (resumable, like
@@ -284,6 +294,7 @@ class SimModule:
                    "(0.5 mm arm/stage, 0.1 mm stamp)."),
         ]
         acts += [self._flow_action(f) for f in self.flows]
+        acts += [self._molecule_action(a, f) for a, f in self.molecules.items()]
         acts += self._job_actions()
         acts += self._record_actions()
         return acts
@@ -541,6 +552,45 @@ class SimModule:
                       description=f"Queue the {flow} job on this module; follow it by "
                       "run_id (store) or the events.")
 
+    # single molecules [Q] --------------------------------------------------------
+    def _molecule_action(self, action: str, flow: str) -> Action:
+        """One v1 molecule as a command (qumus-lab L4 name and describe text "L4 ..."): it
+        runs as a small job and the command ends when the job ends, with its result. Stop or
+        the command's deadline cancels the job; a job that ends without success is cancelled
+        too (nothing is left to resume) and the command fails with its reason."""
+        from qumus_simlab.flows.library.molecules import MOLECULES
+        from qumus_simlab.runtime.jobs import TERMINAL
+
+        cls = MOLECULES[self.module][action]
+
+        def run(ctx: CommandContext, p: dict[str, Any]) -> dict[str, Any]:
+            rid = self.jobs.submit(flow, p, requested_by=ctx.client)
+            try:
+                while True:
+                    run = self.store.get_run(rid)
+                    if run is not None and run["status"] in TERMINAL:
+                        break
+                    ctx.sleep(MOLECULE_POLL_S)
+            except Stopped:
+                self.jobs.cancel(rid)
+                raise
+            if run["status"] != "succeeded":
+                why = run.get("error") or run["status"]
+                if run["status"] != "cancelled":
+                    self.jobs.cancel(rid)
+                raise ValueError(f"{action} did not finish ({run['status']}): {why}")
+            return {"run_id": rid, "flow": flow, "steps": [
+                {"name": s["name"], "status": s["status"]} for s in self.store.get_steps(rid)]}
+
+        def validate(p: dict[str, Any]) -> dict[str, Any]:
+            if inner := sorted(set(p) & cls.internal()):
+                raise ValueError(f"unknown parameter(s) {', '.join(inner)}")
+            cls.Params.model_validate(p)  # the job service validates again at submit
+            return p
+
+        return Action(action, run, params=cls.schema(), validate=validate, motion=True, sync=False,
+                      description=cls.summary)
+
     def _own_run(self, run_id: Any) -> str:
         if not isinstance(run_id, str):
             raise ValueError("run_id must be a string")
@@ -592,6 +642,12 @@ class SimModule:
                     {"project_id": {"type": "string"}, "summary": {"type": "string"}},
                     ["project_id", "summary"])))
         return acts
+
+
+def _molecule_flows(module: str) -> dict[str, str]:
+    from qumus_simlab.flows.library.molecules import MOLECULES
+
+    return {a: cls.name for a, cls in MOLECULES.get(module, {}).items()}
 
 
 def build_modules(side: Any, *, motion_delay_s: float = 0.0,

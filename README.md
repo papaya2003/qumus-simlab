@@ -80,7 +80,8 @@ All three share one simulated table, one run store and one job queue. Every wind
 the level-1/2 actions of the contract (`read_all`, `home_query`, `capture`, `go_to_point`,
 `heat`, `heat_off`, local-only `jog`/`set_switch`) and the job controls (`job_cancel`,
 `job_retry`, `job_reverify`, `job_resume`, `job_review_waiting`, `job_status`). Whole-job
-actions are marked `"job": true` in `/api/describe`.
+actions are marked `"job": true` in `/api/describe`. Exfoliation and stacking also offer single v1 molecules under
+qumus-lab's L4 names (`load_chip`, `load_stamp`, `recycle_stamp`, ...; docs/interface.md).
 
 ## Interface
 
