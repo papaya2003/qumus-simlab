@@ -120,6 +120,23 @@ kept (picture paths as `props.<where>`).
   (its `failure_event_id` is a LAB event id) on the run's own window; `job_resume_all`,
   `complete_experiment` on stacking.
 
+## Single molecules (qumus-lab L4 names)
+
+- A molecule command is a single v1 molecule with qumus-lab's L4 name; its `description` starts
+  with `L4` (that is how the brain's `list_molecules` finds it), it is `motion`, not `job`.
+- It runs as a small job (`molecule_<module>_<action>`, flows/library/molecules.py) and the
+  command ends when that job ends: `ok` with `data: {run_id, flow, steps}`, else `failed` with the
+  reason (the job is then cancelled; nothing is left to resume). Stop or the command's deadline
+  cancels it too. The run, its steps and events appear in the feed like any job.
+- exfoliation: `arm_home`, `load_chip`, `load_carrier`, `unload_chip`, `unload_carrier`, `massage`,
+  `exfoliate_on_stage`, `prepare_mother_tape`, `exfoliate_chip`, `clear_exfoliation_stage`.
+- stacking: `arm_home`, `place_chip_on_stage`, `store_chip`, `load_stamp`, `remove_stamp`,
+  `recycle_stamp` (back to the stamp's own slot, status `used`), `set_initial_temp`,
+  `transfer_heat_off`.
+- Not yet: the stamp process (`initialize_stamp`, `adjust_touching_point`, `pick_up`, `drop_down`,
+  `go_to_flake`, `go_to_target`, `check_pickup`, `record_device`) and `scan_chip`,
+  `revisit_flake`: their sim steps keep transfer state inside one `stack_device` run.
+
 ## [Q-sim] bench views (simulation only; a real station never has them)
 
 - `GET /api/sim/layout` → `{bench, layout: {...bench, regions, positions}}`
